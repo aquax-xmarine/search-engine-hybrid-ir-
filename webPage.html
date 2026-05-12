@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wiki Hybrid Search</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+    min-height: 100vh;
+    padding: 60px 20px;
+  }
+
+  .container { max-width: 720px; margin: 0 auto; }
+
+  h1 {
+    text-align: center;
+    font-size: 2.2rem;
+    font-weight: 800;
+    margin-bottom: 6px;
+    background: linear-gradient(135deg, #38bdf8, #818cf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .subtitle {
+    text-align: center;
+    color: #475569;
+    font-size: 0.88rem;
+    margin-bottom: 40px;
+  }
+
+  .search-bar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 36px;
+  }
+
+  input {
+    flex: 1;
+    padding: 14px 18px;
+    border-radius: 10px;
+    border: 1px solid #1e293b;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 1rem;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  input:focus { border-color: #38bdf8; }
+  input::placeholder { color: #475569; }
+
+  button {
+    padding: 14px 26px;
+    border-radius: 10px;
+    border: none;
+    background: linear-gradient(135deg, #38bdf8, #818cf8);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+  button:hover { opacity: 0.85; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .status {
+    text-align: center;
+    color: #475569;
+    font-size: 0.88rem;
+    margin-bottom: 24px;
+    min-height: 18px;
+  }
+
+  .spinner {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border: 2px solid #1e293b;
+    border-top-color: #38bdf8;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    vertical-align: middle;
+    margin-right: 6px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .results { display: flex; flex-direction: column; gap: 12px; }
+
+  .card {
+    background: #1e293b;
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    animation: fadeUp 0.25s ease both;
+    transition: border-color 0.2s, transform 0.15s;
+  }
+  .card:hover {
+    border-color: #334155;
+    transform: translateY(-2px);
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .doc-title {
+    font-size: 1rem;
+    font-weight: 600;
+    color: #e2e8f0;
+  }
+
+  .score {
+    font-size: 0.75rem;
+    color: #64748b;
+    background: #0f172a;
+    padding: 3px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .abstract {
+    font-size: 0.875rem;
+    color: #64748b;
+    line-height: 1.65;
+  }
+
+  .wiki-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.82rem;
+    color: #38bdf8;
+    text-decoration: none;
+    width: fit-content;
+    word-break: break-all;
+  }
+  .wiki-link:hover { text-decoration: underline; color: #7dd3fc; }
+
+  .error {
+    background: #450a0a;
+    border: 1px solid #7f1d1d;
+    color: #fca5a5;
+    border-radius: 10px;
+    padding: 14px 18px;
+    font-size: 0.88rem;
+    text-align: center;
+  }
+
+  .empty {
+    text-align: center;
+    color: #475569;
+    padding: 50px 0;
+    font-size: 0.95rem;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🔍 Wiki Search</h1>
+  <p class="subtitle">Hybrid BM25 + Dense retrieval · Adaptive α</p>
+
+  <div class="search-bar">
+    <input id="q" type="text" placeholder="Search Wikipedia…" />
+    <button id="btn" onclick="search()">Search</button>
+  </div>
+
+  <div class="status" id="status"></div>
+  <div class="results" id="results"></div>
+</div>
+
+<script>
+  const API = "http://localhost:8000/search";
+
+  async function search() {
+    const query = document.getElementById("q").value.trim();
+    if (!query) return;
+
+    const btn = document.getElementById("btn");
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+
+    btn.disabled = true;
+    resultsEl.innerHTML = "";
+    statusEl.innerHTML = `<span class="spinner"></span> Searching…`;
+
+    try {
+      // Call your FastAPI backend
+      const res = await fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, top_k: 5 })
+      });
+
+      if (!res.ok) throw new Error(`Server error: ${res.status}`);
+      const data = await res.json(); // [{doc_id, score, alpha}]
+
+      if (!data.length) {
+        resultsEl.innerHTML = `<div class="empty">No results found.</div>`;
+        statusEl.innerHTML = "";
+        return;
+      }
+
+      statusEl.innerHTML = `Showing <b>${data.length}</b> results · α = <b>${data[0].alpha}</b>`;
+
+      // Fetch Wikipedia abstracts in parallel using title from metadata
+      const summaries = await Promise.all(data.map(item => fetchWikiSummary(item.title)));
+
+      // Render cards
+      data.forEach((item, i) => {
+        const sum = summaries[i];
+        const title = item.title;
+        const abstract = sum?.extract || "No abstract available.";
+        const wikiUrl = `https://en.wikipedia.org/wiki/${title.replace(/ /g, "_")}`;
+
+        const card = document.createElement("div");
+        card.className = "card";
+        card.style.animationDelay = `${i * 50}ms`;
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="doc-title">${title}</div>
+            <div class="score">score: ${item.score}</div>
+          </div>
+          <div class="abstract">${abstract}</div>
+          <a class="wiki-link" href="${wikiUrl}" target="_blank" rel="noopener">
+            🔗 ${wikiUrl}
+          </a>`;
+        resultsEl.appendChild(card);
+      });
+
+    } catch (err) {
+      resultsEl.innerHTML = `<div class="error">⚠️ ${err.message}<br><small>Make sure your FastAPI server is running on port 8000.</small></div>`;
+      statusEl.innerHTML = "";
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function fetchWikiSummary(docId) {
+    // doc_id is expected to be the Wikipedia page title (e.g. "Briana Scott (runner)")
+    try {
+      const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(docId)}`;
+      const r = await fetch(url);
+      if (!r.ok) return null;
+      return await r.json(); // { title, extract, ... }
+    } catch { return null; }
+  }
+
+  document.getElementById("q").addEventListener("keydown", e => {
+    if (e.key === "Enter") search();
+  });
+</script>
+</body>
+</html>
